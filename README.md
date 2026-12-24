@@ -1,11 +1,11 @@
 # dock-on-desktop
 
-Shows the macOS Dock while the desktop is empty and auto-hides it as soon as a window is visible.
+Keeps the macOS Dock on screen until a window needs its place, and auto-hides it only then.
 
-- **No visible windows:** the Dock stays on screen.
-- **Any visible window:** the Dock is hidden and appears on hover, as with regular auto-hide.
+- **No window reaches the Dock's place:** the Dock stays on screen. This includes an empty desktop and windows beside or above the Dock.
+- **A window overlaps it:** the Dock is hidden and appears on hover, as with regular auto-hide.
 
-Auto-hide stays on the whole time. Simply switching it off on an empty desktop makes the Dock claim screen space, so macOS shrinks hidden windows and they visibly jump back to full size when you reopen them. Here the Dock is only kept revealed, so windows are never resized.
+Auto-hide stays on the whole time. Simply switching it off while there is room makes the Dock claim screen space, so macOS shrinks hidden windows and they visibly jump back to full size when you reopen them. Here the Dock is only kept revealed, so windows are never resized.
 
 ## Before you install
 
@@ -59,16 +59,18 @@ This removes the files above and restarts the Dock without the library. Your Doc
 
 ## How it works
 
-**The agent** ([main.swift](main.swift)) runs as the logged-in user and decides whether the desktop is empty. It listens to WindowServer events (window shown, hidden, created, destroyed) and to app, Space, wake and display changes. There is no polling. After an event it checks the window list immediately, again 10 ms later for the rest of the burst, and once more 250 ms after the last event.
+**The agent** ([main.swift](main.swift)) runs as the logged-in user and decides whether a window covers the Dock's place. It listens to WindowServer events (window shown, hidden, created, destroyed, moved, resized) and to app, Space, wake, display and Dock size changes. There is no polling. After an event it checks the window list immediately, again 10 ms later for the rest of the burst, and once more 250 ms after the last event. While a window is being dragged or resized, the agent looks at that window alone and does the full check only when it reaches or leaves the Dock.
 
-A window counts as visible if it is on the normal window level, is not transparent, and shows at least 40 × 40 points on any display.
+A window counts if it is on the normal window level, is not transparent, is at least 40 × 40 points, and overlaps the rectangle the Dock takes when shown. Windows on other displays and in the corners beside the Dock don't.
 
 **The library** ([dock-hold.m](dock-hold.m)) runs inside the Dock. While the agent asks for it, the library:
 
 - reveals the Dock and blocks `startAutoHide`, so the Dock stays in the same state as under the pointer
 - skips the repeated reveal that would otherwise cut the magnification animation short when the pointer enters the Dock
 
-The two talk through Darwin notifications named `user.uid.<uid>.dock-on-desktop.hold` and `.ready`.
+It also tells the agent how far a shown Dock reaches into the screen. With auto-hide on, macOS itself reports only the Dock's position and length along the edge.
+
+The two talk through Darwin notifications named `user.uid.<uid>.dock-on-desktop.hold`, `.ready` and `.inset`.
 
 **The loader** is a root `launchd` job, because only root may start the Dock with an extra library. When the agent touches the `reload` file, the loader runs `launchctl debug` with `DYLD_INSERT_LIBRARIES` and restarts the Dock.
 
@@ -86,12 +88,11 @@ Measured on an M3 Pro:
 
 | | |
 | --- | --- |
-| Last window hidden, closed or minimized → Dock starts to appear | 1–8 ms |
-| Last app quit → Dock starts to appear | 13–16 ms |
-| Agent CPU time | about 5 s over 93 minutes of normal use |
-| Agent memory | 16–27 MB |
+| Window moved off the Dock's place, or hidden → Dock starts to appear | 10–31 ms |
+| Agent CPU while a window is being dragged | about 0.7% of one core |
+| Agent memory | about 29 MB |
 
-The reveal animation comes on top of that; `autohide-time-modifier` sets its length. A minimized window counts as visible until its animation ends.
+The reveal animation comes on top of that; `autohide-time-modifier` sets its length. A minimized window counts until its animation ends.
 
 ## Troubleshooting
 
@@ -129,6 +130,6 @@ An update can also turn SIP back on. Check with `csrutil status`.
 
 ## Limitations
 
-- Replacing the only window with another one can make the Dock appear for a moment if the gap between them is noticeable.
-- Developed and tested on one machine: macOS 27.3 beta (26C5047e), M3 Pro, one display.
-- Not tested yet: several displays, a full restart of the Mac, `uninstall.sh`, other macOS versions.
+- Replacing a window that covers the Dock with another one can make the Dock appear for a moment if the gap between them is noticeable.
+- Developed and tested on one machine: macOS 27.3 beta (26C5047e), M3 Pro, with one and two displays, Dock at the bottom.
+- Not tested yet: the Dock on the left or right edge, moving the Dock to another display, a full restart of the Mac, `uninstall.sh`, other macOS versions.
